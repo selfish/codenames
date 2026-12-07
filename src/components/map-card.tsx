@@ -96,7 +96,7 @@ function MapCard() {
                 </div>
 
                 <button role="button"
-                        className={clsx("text-center text-2xl bold bg-slate-600 text-white disabled:text-slate-500 p-3 rounded-xl animate-[wiggle_1s_ease-in-out_infinite] transition duration-1000", loading && "disabled")}
+                        className={clsx("text-center text-2xl bold bg-slate-600 text-white disabled:text-slate-500 p-3 rounded-xl transition duration-1000", loading && "disabled")}
                         onClick={handleRandomize} disabled={loading && !start}>
                     Randomize
                 </button>
