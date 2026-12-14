@@ -1,44 +1,70 @@
 name: Publish approved PR preview
 
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, edited]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Approved pull request to publish'
+        required: true
+        type: choice
+        options: ['14', '18']
 
 permissions:
   contents: read
 
 jobs:
   build:
-    # Approval remains tied to these exact same-repository candidates.
+    # Never build or publish in response to pull-request activity.
     if: >-
-      github.event.pull_request.state == 'open' &&
-      github.event.pull_request.user.login == 'selfish' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      ((github.event.pull_request.number == 14 &&
-      github.event.pull_request.head.sha == 'eb34cc11e28aba93d4bba286f2b79b090f4d820e') ||
-      (github.event.pull_request.number == 18 &&
-      github.event.pull_request.head.sha == 'e95be1cc484bd335c5910528e58aba5628b71d09'))
+      github.repository == 'selfish/codenames' && github.ref == 'refs/heads/main' &&
+      github.actor == 'selfish' && github.triggering_actor == 'selfish'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      head: ${{ steps.approval.outputs.head }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.sha }}
+          path: automation
+          persist-credentials: false
+      - name: Resolve the approved live PR head
+        id: approval
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_PR: ${{ inputs.pr }}
+        run: |
+          case "$PREVIEW_PR" in
+            14|18) ;;
+            *) exit 1 ;;
+          esac
+          head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PREVIEW_PR" |
+            python3 automation/scripts/pages_preview.py --approved-head "$PREVIEW_PR")
+          printf 'head=%s\n' "$head" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.approval.outputs.head }}
+          path: candidate-source
           persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '20'
       - run: npm ci
+        working-directory: candidate-source
       - run: npm run build
+        working-directory: candidate-source
         env:
           CI: true
           GENERATE_SOURCEMAP: false
-          PUBLIC_URL: /pr-preview/pr-${{ github.event.pull_request.number }}
+          PUBLIC_URL: /pr-preview/pr-${{ inputs.pr }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: preview-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build/
+          path: candidate-source/build/
           if-no-files-found: error
           retention-days: 3
 
@@ -68,14 +94,14 @@ jobs:
           path: pages
       - name: Validate and stage only the approved preview directory
         env:
-          PREVIEW_HEAD: ${{ github.event.pull_request.head.sha }}
-          PREVIEW_PR: ${{ github.event.pull_request.number }}
+          PREVIEW_HEAD: ${{ needs.build.outputs.head }}
+          PREVIEW_PR: ${{ inputs.pr }}
         run: python3 automation/scripts/pages_preview.py candidate pages "$PREVIEW_PR" "$PREVIEW_HEAD"
       - name: Publish without rewriting branch history
         working-directory: pages
         env:
-          PREVIEW_HEAD: ${{ github.event.pull_request.head.sha }}
-          PREVIEW_PR: ${{ github.event.pull_request.number }}
+          PREVIEW_HEAD: ${{ needs.build.outputs.head }}
+          PREVIEW_PR: ${{ inputs.pr }}
         run: |
           set -eu
           current_head=$(git ls-remote origin "refs/pull/$PREVIEW_PR/head" | cut -f1)
@@ -88,7 +114,7 @@ jobs:
           echo 'Publication must be verified over HTTPS before reporting the preview as live.' >> "$GITHUB_STEP_SUMMARY"
 
   verify-live:
-    needs: publish
+    needs: [build, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -101,16 +127,16 @@ jobs:
       - name: Install isolated browser test dependency
         run: python3 -m pip install --target "$RUNNER_TEMP/preview-browser" playwright==1.56.0
       - name: Verify title and icons for PR 14
-        if: github.event.pull_request.number == 14
+        if: inputs.pr == '14'
         env:
           PYTHONPATH: ${{ runner.temp }}/preview-browser
         run: python3 scripts/check_preview.py
       - name: Compare PR 18 navigation against production
-        if: github.event.pull_request.number == 18
+        if: inputs.pr == '18'
         env:
           PYTHONPATH: ${{ runner.temp }}/preview-browser
-          PREVIEW_PR: ${{ github.event.pull_request.number }}
-          PREVIEW_HEAD: ${{ github.event.pull_request.head.sha }}
+          PREVIEW_PR: ${{ inputs.pr }}
+          PREVIEW_HEAD: ${{ needs.build.outputs.head }}
         run: |
           python3 -c 'from scripts.check_preview import wait_for_publication; wait_for_publication()'
           python3 scripts/check_router.py https://codenames.nit.ai/ "https://codenames.nit.ai/pr-preview/pr-$PREVIEW_PR/" router-evidence
