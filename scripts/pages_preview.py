@@ -14,6 +14,22 @@ APPROVED = {
 NOINDEX = '<meta name="robots" content="noindex, nofollow, noimageindex">'
 
 
+def approved_head(number, pull):
+    expected = APPROVED.get(number)
+    head = pull["head"]
+    if (
+        not expected
+        or pull["number"] != number
+        or pull["state"] != "open"
+        or pull["user"]["login"] != "selfish"
+        or pull["base"]["ref"] != "main"
+        or (head["repo"] or {}).get("full_name") != "selfish/codenames"
+        or head["sha"] != expected
+    ):
+        raise ValueError("Preview requires an open, approved PR at its exact approved head")
+    return expected
+
+
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args])
 
@@ -86,4 +102,7 @@ def stage_preview(source, pages, number, head):
 
 
 if __name__ == "__main__":
-    stage_preview(sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4])
+    if sys.argv[1] == "--approved-head":
+        print(approved_head(int(sys.argv[2]), json.load(sys.stdin)))
+    else:
+        stage_preview(sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4])
