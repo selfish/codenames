@@ -9,6 +9,38 @@ preview = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(preview)
 
 
+class PreviewApprovalTests(unittest.TestCase):
+    def pull(self, number=14):
+        return {
+            "number": number,
+            "state": "open",
+            "user": {"login": "selfish"},
+            "base": {"ref": "main"},
+            "head": {"sha": preview.APPROVED[number], "repo": {"full_name": "selfish/codenames"}},
+        }
+
+    def test_resolves_both_approved_heads(self):
+        for number, head in preview.APPROVED.items():
+            self.assertEqual(preview.approved_head(number, self.pull(number)), head)
+
+    def test_rejects_unlisted_or_mismatched_pr(self):
+        for number in (18, 24):
+            with self.subTest(number=number), self.assertRaises(ValueError):
+                preview.approved_head(number, self.pull())
+
+    def test_rejects_changed_live_pull_request(self):
+        for change in (
+            {"state": "closed"},
+            {"base": {"ref": "another-branch"}},
+            {"user": {"login": "another-user"}},
+            {"head": {"sha": "0" * 40, "repo": {"full_name": "selfish/codenames"}}},
+            {"head": {"sha": preview.APPROVED[14], "repo": {"full_name": "another-user/codenames"}}},
+            {"head": {"sha": preview.APPROVED[14], "repo": None}},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                preview.approved_head(14, self.pull() | change)
+
+
 class PreviewSafetyTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
