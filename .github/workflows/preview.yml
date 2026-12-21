@@ -74,6 +74,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      pull-requests: read
     concurrency:
       group: pages-publication
       cancel-in-progress: false
@@ -99,11 +100,17 @@ jobs:
         run: python3 automation/scripts/pages_preview.py candidate pages "$PREVIEW_PR" "$PREVIEW_HEAD"
       - name: Publish without rewriting branch history
         working-directory: pages
+        shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           PREVIEW_HEAD: ${{ needs.build.outputs.head }}
           PREVIEW_PR: ${{ inputs.pr }}
         run: |
           set -eu
+          # A PR can close or change base while the build runs without moving its Git ref.
+          approved_head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PREVIEW_PR" |
+            python3 ../automation/scripts/pages_preview.py --approved-head "$PREVIEW_PR")
+          test "$approved_head" = "$PREVIEW_HEAD"
           current_head=$(git ls-remote origin "refs/pull/$PREVIEW_PR/head" | cut -f1)
           test "$current_head" = "$PREVIEW_HEAD"
           if ! git diff --cached --quiet; then
